@@ -2824,30 +2824,45 @@ private struct DYChannelPicker: View {
     @Namespace private var highlight: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
 
+    private func channelName(_ channel: DYTab) -> String {
+        switch channel {
+        case .follow: "follow"
+        case .recommend: "recommend"
+        case .live: "live"
+        }
+    }
+
+    private func channelButton(_ channel: DYTab) -> some View {
+        let selected = selection == channel
+        let value = channel == .recommend && refreshing ? "正在刷新" : selected ? "已选择" : ""
+        let hint = selected && channel == .recommend ? "再次点击刷新推荐" : "切换频道"
+        return Button { onSelect(channel) } label: {
+            Text(channel.title)
+                .font(.subheadline.weight(selected ? .semibold : .medium))
+                .foregroundStyle(foreground.opacity(selected ? 1 : 0.8))
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 52, maxWidth: 60, height: 48)
+                .background {
+                    if selected {
+                        Capsule().fill(.white.opacity(0.20))
+                            .padding(3)
+                            .matchedGeometryEffect(id: "channel-selection", in: highlight)
+                    }
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("douyin.channel.\(channelName(channel))")
+        .accessibilityValue(value)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(hint)
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             ForEach(channels, id: \.self) { channel in
-                Button { onSelect(channel) } label: {
-                    Text(channel.title)
-                        .font(.subheadline.weight(channel == selection ? .semibold : .medium))
-                        .foregroundStyle(foreground.opacity(channel == selection ? 1 : 0.8))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .frame(minWidth: 52, maxWidth: 60, height: 48)
-                        .background {
-                            if selection == channel {
-                                Capsule().fill(.white.opacity(0.20))
-                                    .padding(3)
-                                    .matchedGeometryEffect(id: "channel-selection", in: highlight)
-                            }
-                        }
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("douyin.channel.\(channel == .follow ? "follow" : channel == .recommend ? "recommend" : "live")")
-                .accessibilityValue(channel == .recommend && refreshing ? "正在刷新" : selection == channel ? "已选择" : "")
-                .accessibilityAddTraits(selection == channel ? .isSelected : [])
-                .accessibilityHint(selection == .recommend && channel == .recommend ? "再次点击刷新推荐" : "切换频道")
+                channelButton(channel)
             }
             if let onMessages {
                 Rectangle()

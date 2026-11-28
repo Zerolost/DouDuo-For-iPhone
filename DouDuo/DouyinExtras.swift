@@ -1019,6 +1019,25 @@ struct DYDanmakuClock {
     }
 }
 
+@Observable @MainActor
+final class DYDanmakuClockStore {
+    var clock = DYDanmakuClock()
+
+    var snapshot: DYDanmakuClock { clock }
+
+    func sync(_ t: Double, playing p: Bool, rate r: Double) {
+        clock.sync(t, playing: p, rate: r)
+    }
+
+    func seek(_ t: Double, playing p: Bool, rate r: Double) {
+        clock.seek(t, playing: p, rate: r)
+    }
+
+    func userToggle(_ t: Double, playing p: Bool, rate r: Double) {
+        clock.userToggle(t, playing: p, rate: r)
+    }
+}
+
 /// 抖音同款滚动弹幕：所有弹幕同一速度从右往左飘（同速 → 同一轨道里后面的永远追不上前面的）。
 /// 轨道按「前一条尾巴已经完全进屏 + 间距」分配，整条视频一次排好（布局只在弹幕列表 / 屏幕宽变化时重算）；
 /// 某个时刻所有轨道都满就丢掉这一条（抖音也是这样）。
@@ -1030,16 +1049,17 @@ extension EnvironmentValues {
 struct DYDanmakuLayer: View {
     @Environment(\.dyDanmakuPickerBottom) private var pickerBottom: CGFloat?
     let items: [DYDanmaku]
-    let clock: DYDanmakuClock
+    let clockStore: DYDanmakuClockStore
     let topInset: CGFloat
     @AppStorage(DYDanmakuPolicy.densityKey) private var densityRaw = DYDanmakuPolicy.Density.standard.rawValue
     private let deduplicate = DYDanmakuPolicy.deduplicate
+    private static let stressItems = (0..<600).map {
+        DYDanmaku(id: "stress-\($0)", text: "弹幕流畅度测试 \($0)", offset: Double($0) * 0.15)
+    }
 
     private var renderItems: [DYDanmaku] {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["DOUDUO_DM_STRESS"] == "1" {
-            return (0..<600).map { DYDanmaku(id: "stress-\($0)", text: "弹幕流畅度测试 \($0)", offset: Double($0) * 0.15) }
-        }
+        if ProcessInfo.processInfo.environment["DOUDUO_DM_STRESS"] == "1" { return Self.stressItems }
         #endif
         return items
     }
@@ -1052,7 +1072,7 @@ struct DYDanmakuLayer: View {
                 height: g.size.height, topInset: topInset, density: density, pickerClearance: pickerClearance)
             // 字号变大后轨道变高：按新行高重算这块区域能放几条轨道
             let lanes = min(density.maxLanes, Int(max(0, (region.bottom - region.top) / DYDanmakuStyle.laneHeight)))
-            DYDanmakuLiveSurface(items: renderItems, clock: clock, regionTop: region.top,
+            DYDanmakuLiveSurface(items: renderItems, clock: clockStore.snapshot, regionTop: region.top,
                                  regionHeight: max(0, region.bottom - region.top), lanes: lanes,
                                  density: density, deduplicate: deduplicate)
                 .frame(width: g.size.width, height: g.size.height)
@@ -2095,6 +2115,7 @@ struct FlowLayout: Layout {
 struct DYMineScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     let bridge: DouyinBridge
     let onLogin: () -> Void
@@ -2225,33 +2246,45 @@ struct DYMineScreen: View {
                 .frame(height: theme.messages.headerHeight)
                 .accessibilityIdentifier("douyin.mine.title")
             }
-            header.padding(.horizontal, 16).padding(.bottom, 12)
+            header
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
             if user != nil {
                 Button { showUpload = true } label: {
-                    Label("发布作品", systemImage: "plus.circle.fill")
+                    Label("发布作品", systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.bordered)
-                .tint(.pink)
-                .padding(.horizontal, 16).padding(.bottom, 10)
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent.color(for: scheme))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
                 .accessibilityIdentifier("douyin.mine.upload")
             }
 
-            HStack(spacing: 22) {
-                ForEach(DYListKind.allCases) { k in
-                    Button { kind = k } label: {
-                        VStack(spacing: 5) {
-                            Text(k.title).font(.subheadline.weight(kind == k ? .bold : .medium))
-                                .foregroundStyle(Color.primary.opacity(kind == k ? 1 : 0.6))
-                            Capsule().fill(Color.primary).frame(width: 18, height: 2.5).opacity(kind == k ? 1 : 0)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(DYListKind.allCases) { k in
+                        Button { kind = k } label: {
+                            Text(k.title)
+                                .font(.subheadline.weight(kind == k ? .semibold : .medium))
+                                .foregroundStyle(Color.primary.opacity(kind == k ? 1 : 0.65))
+                                .frame(minWidth: 64, minHeight: 42)
+                                .background {
+                                    if kind == k {
+                                        Capsule()
+                                            .fill(.clear)
+                                            .glassEffect(.regular.interactive(), in: .capsule)
+                                    }
+                                }
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("douyin.mine.\(k.rawValue)")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("douyin.mine.\(k.rawValue)")
                 }
+                .padding(.horizontal, 12)
             }
-            .padding(.bottom, 6)
+            .padding(.bottom, 10)
 
             if kind == .collect && !managing {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -2632,28 +2665,47 @@ struct DYUserHeader: View {
     var onFollowing: (() -> Void)? = nil
     var onFollowers: (() -> Void)? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 CachedAsyncImage(url: user.avatar.flatMap(URL.init(string:))) { img in img.resizable().scaledToFill() }
-                    placeholder: { Color.primary.opacity(0.1) }
-                    .frame(width: 72, height: 72).clipShape(Circle())
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(user.name).font(.title3.weight(.bold)).foregroundStyle(Color.primary)
+                    placeholder: { Color.primary.opacity(0.08) }
+                    .frame(width: 76, height: 76)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(user.name).font(.title2.weight(.bold)).foregroundStyle(Color.primary)
                     if let ip = user.ip, !ip.isEmpty {
-                        Text(ip).font(.caption).foregroundStyle(Color.primary.opacity(0.55))
+                        Label(ip, systemImage: "location")
+                            .font(.caption)
+                            .foregroundStyle(Color.primary.opacity(0.55))
                     }
                 }
+                Spacer(minLength: 0)
             }
-            HStack(spacing: 20) {
+            HStack(spacing: 0) {
                 stat(user.likes, "获赞")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 statTap(user.following, "关注", onFollowing, "douyin.header.following")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 statTap(user.followers, "粉丝", onFollowers, "douyin.header.followers")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 stat(user.works, "作品")
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !user.signature.isEmpty {
-                Text(user.signature).font(.footnote).foregroundStyle(Color.primary.opacity(0.75)).lineLimit(3)
+                Text(user.signature)
+                    .font(.footnote)
+                    .foregroundStyle(Color.primary.opacity(0.72))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .padding(16)
+        .background {
+            Color.clear
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     private func stat(_ n: Int, _ t: String) -> some View {

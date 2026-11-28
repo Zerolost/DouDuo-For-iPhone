@@ -2383,31 +2383,14 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
 
     private var topBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 16) {
             DYChannelPicker(selection: tab, refreshing: refreshing,
-                            foreground: theme.media.onMedia.color(for: scheme)) {
+                            foreground: theme.media.onMedia.color(for: scheme),
+                            unreadCount: noticeUnread,
+                            onMessages: { showMessages = true }) {
                 tapChannel($0, switchTab: selectTab)
             }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { pickerBottom = $0 }
-            Button { showMessages = true } label: {
-                Image(systemName: "bubble.left")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(theme.media.onMedia.color(for: scheme))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-                    .overlay(alignment: .topTrailing) {
-                        if noticeUnread > 0 {
-                            Circle().fill(theme.status.danger.color(for: scheme))
-                                .frame(width: 7, height: 7)
-                                .offset(x: -8, y: 6)
-                                .allowsHitTesting(false)
-                        }
-                    }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("信息")
-            .accessibilityIdentifier("douyin.messages.top")
-
             DYTopProfileButton(avatar: myUser?.avatar.flatMap(URL.init(string:))) { showMine = true }
         }
         .fixedSize()
@@ -2835,6 +2818,8 @@ private struct DYChannelPicker: View {
     var channels: [DYTab] = DYTab.allCases
     let refreshing: Bool
     let foreground: Color
+    var unreadCount = 0
+    var onMessages: (() -> Void)? = nil
     let onSelect: (DYTab) -> Void
     @Namespace private var highlight: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
@@ -2848,7 +2833,7 @@ private struct DYChannelPicker: View {
                         .foregroundStyle(foreground.opacity(channel == selection ? 1 : 0.8))
                         .lineLimit(1)
                         .fixedSize()
-                        .frame(width: 58, height: 48)
+                        .frame(minWidth: 52, maxWidth: 60, height: 48)
                         .background {
                             if selection == channel {
                                 Capsule().fill(.white.opacity(0.20))
@@ -2864,9 +2849,38 @@ private struct DYChannelPicker: View {
                 .accessibilityAddTraits(selection == channel ? .isSelected : [])
                 .accessibilityHint(selection == .recommend && channel == .recommend ? "再次点击刷新推荐" : "切换频道")
             }
+            if let onMessages {
+                Rectangle()
+                    .fill(foreground.opacity(0.22))
+                    .frame(width: 1, height: 24)
+                    .padding(.horizontal, 2)
+                Button(action: onMessages) {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "bubble.left")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(foreground)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                        if unreadCount > 0 {
+                            Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .frame(minWidth: 16, minHeight: 16)
+                                .background(Capsule().fill(.red))
+                                .offset(x: -1, y: 2)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("信息")
+                .accessibilityIdentifier("douyin.messages.top")
+                .accessibilityValue(unreadCount > 0 ? "有 \(unreadCount) 条未读" : "")
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
+        .layoutPriority(1)
         .glassEffect(.regular, in: .capsule)
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection)
@@ -3859,14 +3873,15 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
 
     private var topBar: some View {
         DYChannelPicker(selection: tab, channels: DYClassicChannelDrag.order, refreshing: refreshing,
-                        foreground: .white, onSelect: tapChannel)
+                        foreground: .white, unreadCount: noticeUnread,
+                        onMessages: { showMessages = true }, onSelect: tapChannel)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { pickerBottom = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("douduo.feed")) } action: { topChrome = $0 }
             .themeShadow(.mediaLabel)
     }
 
     private var headerUtilities: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 16) {
             headerSearch
             DYTopProfileButton(avatar: nil) { showMine = true }
         }
@@ -5164,6 +5179,7 @@ struct DYCommentPanel: View {
             }
             .padding(.horizontal, 16)
             .padding(.trailing, showsCaption ? trailingInset : headerTrailingInset)
+            .padding(.top, showsCaption ? 0 : 2)
             if !relatedWords.isEmpty {
                 relatedSearch
                     .padding(.horizontal, 16)
@@ -5516,7 +5532,13 @@ struct DYCommentPanel: View {
                     .focused($inputFocused)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .frame(minHeight: usesClassicComments ? 44 : nil)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    .background {
+                        if #available(iOS 26.0, *) {
+                            Capsule().fill(.clear).glassEffect(.regular, in: .capsule)
+                        } else {
+                            Capsule().fill(.regularMaterial)
+                        }
+                    }
                     .accessibilityIdentifier("douyin.comment.input")
                 if inputFocused {
                     Button { inputFocused = false } label: {

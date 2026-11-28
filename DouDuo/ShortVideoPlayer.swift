@@ -510,7 +510,7 @@ struct PlayerPage: View {
     private func rateText(_ r: Double) -> String {
         r == r.rounded() ? String(format: "%.0f×", r) : String(format: "%g×", r)
     }
-    @State private var dmClock = DYDanmakuClock()
+    @State private var dmClockStore = DYDanmakuClockStore()
     @State private var timeToken: Any?
     @State private var stallGuard: NSKeyValueObservation?
     /// 等待原因变化也要听：从「评估缓冲速率」变成「怕卡」时 timeControlStatus 不变（一直是 waiting），只听它会漏掉
@@ -682,7 +682,7 @@ struct PlayerPage: View {
                 }
             }
             if !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
-                DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
+                DYDanmakuLayer(items: danmaku, clockStore: dmClockStore, topInset: topInset)
             }
             // 手势层铺满整页（含视频上下黑边）：横滑快进 / 单击 / 双击 / 长按，竖滑漏给分页
             if player != nil || vlc != nil { gestures }
@@ -896,10 +896,10 @@ struct PlayerPage: View {
             let target = rateBoost ? 2 : newRate
             // 起播一律原生声音；播放中改速度交给 seamAudio.setRate：原生时就地交接给独立引擎（不断声），
             // 已在引擎上就直接改引擎速率。不再按 1x / 非 1x 换声音通路。
-            if let v = vlc { v.setRate(Float(target)); dmClock.sync(v.current, playing: v.isPlaying, rate: target) }
+            if let v = vlc { v.setRate(Float(target)); dmClockStore.sync(v.current, playing: v.isPlaying, rate: target) }
             else if isPlaying {
                 seamAudio.setRate(Float(target))
-                dmClock.sync(seamAudio.currentMediaTime ?? player?.currentTime().seconds ?? current, playing: isPlaying, rate: target)
+                dmClockStore.sync(seamAudio.currentMediaTime ?? player?.currentTime().seconds ?? current, playing: isPlaying, rate: target)
             }
         }
         // 锁定/解锁（含锁屏控件改速度）：交给独立音频引擎即时生效
@@ -1112,7 +1112,7 @@ struct PlayerPage: View {
                               unlockBoost: { unlockBoost() }))
         }
         if touchpadEngaged, !cleanScreen {
-            DYTouchpadDanmaku.shared.publish(owner: playbackID, items: danmaku, clock: dmClock)
+            DYTouchpadDanmaku.shared.publish(owner: playbackID, items: danmaku, clock: dmClockStore.snapshot)
         } else {
             DYTouchpadDanmaku.shared.clear(playbackID)
         }
@@ -2073,7 +2073,7 @@ struct PlayerPage: View {
             if v.isPlaying, pos >= playbackRecordThreshold { noteSavedPlayback(completed: false) }
             refreshNowPlaying(pos)
             if playbackIsActive { DDNowPlaying.note(id, pos, owner: playbackID) }
-            dmClock.sync(pos, playing: v.isPlaying && !seeking, rate: Double(v.mediaPlayer.rate))
+            dmClockStore.sync(pos, playing: v.isPlaying && !seeking, rate: Double(v.mediaPlayer.rate))
             if !rateBoost, v.isPlaying, v.mediaPlayer.rate != Float(effectiveRate) { v.setRate(Float(effectiveRate)) }
             if v.duration > 0 { duration = v.duration }
         }
@@ -2168,7 +2168,7 @@ struct PlayerPage: View {
                     let now = p.currentTime().seconds
                     if now.isFinite { DYStreamStore.shared.setPlayhead(id, now) }
                 }
-                dmClock.sync(pos, playing: isPlaying && p.rate > 0 && !seeking, rate: Double(playRate))
+                dmClockStore.sync(pos, playing: isPlaying && p.rate > 0 && !seeking, rate: Double(playRate))
                 refreshNowPlaying(pos)
                 // 原生声音模式下每 0.25s 拉回锁定倍速（交给 seamAudio：能交接给独立引擎就不走会卡一下的原生变速）；
                 // engaged 模式下由 seamAudio 的 Soft PLL 维护速率
@@ -2307,7 +2307,7 @@ struct PlayerPage: View {
         if let v = vlc {
             if isPlaying { v.pause() } else { v.resume() }
             isPlaying = v.isPlaying; userPaused = !isPlaying
-            dmClock.userToggle(v.current, playing: v.isPlaying, rate: 1)
+            dmClockStore.userToggle(v.current, playing: v.isPlaying, rate: 1)
             if userPaused && offlineContext?.inLibrary == true { savePosition(v.current) }
             return
         }
@@ -2321,14 +2321,14 @@ struct PlayerPage: View {
         }
         userPaused = !isPlaying
         let pos = seamAudio.currentMediaTime ?? p.currentTime().seconds
-        dmClock.userToggle(pos, playing: isPlaying, rate: Double(playRate))
+        dmClockStore.userToggle(pos, playing: isPlaying, rate: Double(playRate))
         if userPaused && offlineContext?.inLibrary == true { savePosition(pos) }
     }
 
     private func seekTo(_ pos: Double) {
         guard canControlPlayback else { return }
         DYLiveModel.log("DDSEEK id=\(id.suffix(4)) to=\(String(format: "%.1f", pos))/\(String(format: "%.1f", duration)) playing=\(isPlaying) seam=\(seamAudio.isEngaged) autoNext=\(onEnded != nil)")
-        dmClock.seek(pos, playing: isPlaying, rate: Double(playRate))
+        dmClockStore.seek(pos, playing: isPlaying, rate: Double(playRate))
         if let v = vlc {
             v.seekTo(pos); current = pos
             if offlineContext?.inLibrary == true { pendingOfflineSeek = nil; savePosition(pos) }

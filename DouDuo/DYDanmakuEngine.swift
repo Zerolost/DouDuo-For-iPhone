@@ -66,6 +66,10 @@ final class DYDanmakuEngineView: UIView {
     private var deduplicate = true
     private var maxPerSecond = 4
     private var spawnedAt: [Double] = []      // 最近一秒的出场时刻（限流）
+    private var mergedCount = -1
+    private var mergedFirstID = ""
+    private var mergedLastID = ""
+    private var mergedLastOffset = -1.0
     // 诊断
     private var lastTS: CFTimeInterval = 0
     private var gaps: [Double] = []
@@ -103,6 +107,14 @@ final class DYDanmakuEngineView: UIView {
 
     /// 新到的弹幕并入队列；已经在飞的不受影响，过去时间点的不倒着补（跟抖音一样）
     private func merge(_ items: [DYDanmaku]) {
+        let firstID = items.first?.id ?? ""
+        let lastID = items.last?.id ?? ""
+        let lastOffset = items.last?.offset ?? -1
+        guard items.count != mergedCount || firstID != mergedFirstID || lastID != mergedLastID || lastOffset != mergedLastOffset else { return }
+        mergedCount = items.count
+        mergedFirstID = firstID
+        mergedLastID = lastID
+        mergedLastOffset = lastOffset
         let fresh = items.filter { $0.offset.isFinite && $0.offset >= 0 && !$0.id.isEmpty && !queued.contains($0.id) }
         guard !fresh.isEmpty else { return }
         for d in fresh { queued.insert(d.id) }

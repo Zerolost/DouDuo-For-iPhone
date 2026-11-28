@@ -588,7 +588,7 @@ private struct DYEdgeBottomPanel<Panel: View>: View {
     var body: some View {
         GeometryReader { geo in
             let panelHeight: CGFloat = switch kind {
-            case .comments: min(geo.size.height, (geo.size.height + geo.safeAreaInsets.bottom) * 0.62)
+            case .comments: min(geo.size.height, (geo.size.height + geo.safeAreaInsets.bottom) * 0.68)
             case .options: min(geo.size.height * 0.78, contentHeight ?? 320)
             case .share: min(geo.size.height, contentHeight ?? DDTheme.shareSheetHeight)
             }
@@ -639,6 +639,13 @@ private struct DYEdgePanelSurface<Panel: View>: View {
         .frame(width: width, height: height, alignment: .top)
         .dyPanelGlass(in: shape)
         .clipShape(shape)
+        .overlay(alignment: .top) {
+            Capsule()
+                .fill(Color.primary.opacity(0.28))
+                .frame(width: 36, height: 4)
+                .padding(.top, 8)
+                .accessibilityHidden(true)
+        }
         .offset(y: dragOffset)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.sheet.edgeSurface")

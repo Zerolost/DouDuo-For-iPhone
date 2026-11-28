@@ -2840,7 +2840,7 @@ private struct DYChannelPicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 6) {
             ForEach(channels, id: \.self) { channel in
                 Button { onSelect(channel) } label: {
                     Text(channel.title)
@@ -2848,7 +2848,7 @@ private struct DYChannelPicker: View {
                         .foregroundStyle(foreground.opacity(channel == selection ? 1 : 0.8))
                         .lineLimit(1)
                         .fixedSize()
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(width: 58, height: 48)
                         .background {
                             if selection == channel {
                                 Capsule().fill(.white.opacity(0.20))
@@ -2865,7 +2865,8 @@ private struct DYChannelPicker: View {
                 .accessibilityHint(selection == .recommend && channel == .recommend ? "再次点击刷新推荐" : "切换频道")
             }
         }
-        .padding(.horizontal, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .glassEffect(.regular, in: .capsule)
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection)

@@ -2842,7 +2842,7 @@ private struct DYChannelPicker: View {
                 .foregroundStyle(foreground.opacity(selected ? 1 : 0.8))
                 .lineLimit(1)
                 .fixedSize()
-                .frame(minWidth: 52, maxWidth: 60, height: 48)
+                .frame(minWidth: 52, maxWidth: 60, minHeight: 48, maxHeight: 48)
                 .background {
                     if selected {
                         Capsule().fill(.white.opacity(0.20))

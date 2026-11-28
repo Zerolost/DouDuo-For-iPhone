@@ -1836,6 +1836,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 顶栏可用宽度：评论栏从右侧滑出时 = 视频区宽度，顶栏跟着视频居中、自适应收紧（默认模式用）
     @State private var topBarWidth: CGFloat?
     @State private var topChrome = CGRect.zero
+    @State private var pickerBottom: CGFloat = 0
     /// 直播视图报上来的布局 A 下窗格，坐标在 `douduo.feed`。
     @State private var layoutAModuleAnchor = DYLiveModuleAnchor()
     /// 本视图在 `douduo.feed` 里的框，用来把窗格坐标换成 overlay 的本地坐标。
@@ -1852,6 +1853,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         let railMode = chromeMode.usesRail
         return ZStack(alignment: .top) {
             layoutRoot
+                .environment(\.dyDanmakuPickerBottom, !railMode && !commentsOpen && pickerBottom > 0 ? pickerBottom : nil)
                 .ignoresSafeArea(edges: [.top, .horizontal])
                 .environment(\.dyRootRailTab, (railMode && tab != .live) ? tab : nil)
             if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen {
@@ -2380,102 +2382,40 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     }
 
-    /// 顶部一排：左菜单，中间 关注/推荐/直播，右边 搜索 / 我的
-    /// 顶栏：只留「关注 / 推荐 / 直播」三个纯文字页签，不用胶囊，与状态栏时间/信号同一行。
-    /// 自适应仅收紧间距；消息与头像入口始终保留最小触摸区。
     private var topBar: some View {
-        ViewThatFits(in: .horizontal) {
-            topBarRow(spacing: topNudge > 0 ? 5 : 14, hPad: 16)
-            topBarRow(spacing: 0, hPad: 10)
-            topBarRow(spacing: 0, hPad: 8)
-            topBarRow(spacing: 0, hPad: 5)
-        }
-        .themeShadow(.mediaLabel)
-        .frame(maxWidth: .infinity, alignment: .center)
-        // 整行可点区域随内容高度撑开，避免点在文字上方的极窄条带时落空
-        .frame(minHeight: 54)
-        // 合屏避让：用右侧内缩把居中点推左（small move），绝不把左边的「关注」推出屏幕
-        .padding(.trailing, topNudge)
-        // 外屏（compact）状态区更深：外屏时间约 85pt，内屏（regular）约 39pt
-        // 注意用 size class 判断，不能用容器宽度——评论栏打开时视频区会变窄。
-        .padding(.top, hSize == .regular ? 23 : 76)
-    }
-
-    private func topBarRow(spacing: CGFloat, hPad: CGFloat) -> some View {
-        // 触摸区左右各扩 hPad、上下各扩 14（图标与字号不动）
-        HStack(spacing: spacing) {
-            ForEach(DYTab.allCases, id: \.self) { t in
-                Button { tapChannel(t, switchTab: selectTab) } label: {
-                    VStack(spacing: 3) {
-                        Text(t.title)
-                            .font(.headline.weight(tab == t ? .bold : .medium))
-                            .foregroundStyle(theme.media.onMedia.color(for: scheme).opacity(tab == t ? 1 : 0.62))
-                            .lineLimit(1).fixedSize()
-                        Capsule()
-                            .fill(theme.media.onMedia.color(for: scheme))
-                            .frame(width: 16, height: 3)
-                            .opacity(tab == t ? 1 : 0)
-                    }
-                    // 文字本身小，撑开触摸区，避免点不中/误判成下拉
-                    .padding(.horizontal, hPad)
-                    .padding(.vertical, 14)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("douyin.channel.\(t == .follow ? "follow" : t == .recommend ? "recommend" : "live")")
-                .accessibilityValue(t == .recommend && refreshing ? "正在刷新" : tab == t ? "已选择" : "")
+        HStack(spacing: 4) {
+            DYChannelPicker(selection: tab, refreshing: refreshing,
+                            foreground: theme.media.onMedia.color(for: scheme)) {
+                tapChannel($0, switchTab: selectTab)
             }
-            // 「信息」：带字的入口，跟 tab 同款字体；未读红点独立显示
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { pickerBottom = $0 }
             Button { showMessages = true } label: {
-                // 跟左边页签同一结构（文字 + 3pt 下划线位，这里不显示）：页签文字被下划线顶高了 3pt，
-                // 「信息」只有文字就会比「直播」低一截
-                VStack(spacing: 3) {
-                    Text("信息")
-                        .font(.headline.weight(.medium))
-                        .foregroundStyle(theme.media.onMedia.color(for: scheme).opacity(0.62))
-                        .lineLimit(1).fixedSize()
-                    Capsule().frame(width: 16, height: 3).opacity(0)
-                }
-                .padding(.horizontal, hPad)
-                .padding(.vertical, 14)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                .overlay(alignment: .topTrailing) {
-                    if noticeUnread > 0 {
-                        Circle().fill(theme.status.danger.color(for: scheme))
-                            .frame(width: 7, height: 7)
-                            .offset(x: -(hPad - 2), y: 10)
-                            .allowsHitTesting(false)
+                Image(systemName: "bubble.left")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(theme.media.onMedia.color(for: scheme))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .overlay(alignment: .topTrailing) {
+                        if noticeUnread > 0 {
+                            Circle().fill(theme.status.danger.color(for: scheme))
+                                .frame(width: 7, height: 7)
+                                .offset(x: -8, y: 6)
+                                .allowsHitTesting(false)
+                        }
                     }
-                }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("信息")
             .accessibilityIdentifier("douyin.messages.top")
 
-            // 「我的」：独立按钮（不属于 tab 切换）
-            Button { showMine = true } label: {
-                HStack(spacing: 5) {
-                    CachedAsyncImage(url: myUser?.avatar.flatMap(URL.init(string:))) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 19))
-                            .foregroundStyle(theme.media.onMedia.color(for: scheme).opacity(0.62))
-                    }
-                    .frame(width: 22, height: 22)
-                    .clipShape(Circle())
-                }
-                .padding(.horizontal, max(hPad - 2, 4))
-                .padding(.vertical, 12)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("我的")
-            .accessibilityIdentifier("douyin.mine.top")
+            DYTopProfileButton(avatar: myUser?.avatar.flatMap(URL.init(string:))) { showMine = true }
         }
         .fixedSize()
+        .themeShadow(.mediaLabel)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(minHeight: 54)
+        .padding(.trailing, topNudge)
+        .padding(.top, hSize == .regular ? 23 : 76)
     }
 
     /// The selector and current video actions share the same outer-column geometry.
@@ -2890,6 +2830,76 @@ enum DDAppVersion {
     }
 }
 
+private struct DYChannelPicker: View {
+    let selection: DYTab
+    var channels: [DYTab] = DYTab.allCases
+    let refreshing: Bool
+    let foreground: Color
+    let onSelect: (DYTab) -> Void
+    @Namespace private var highlight: Namespace.ID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(channels, id: \.self) { channel in
+                Button { onSelect(channel) } label: {
+                    Text(channel.title)
+                        .font(.subheadline.weight(channel == selection ? .semibold : .medium))
+                        .foregroundStyle(foreground.opacity(channel == selection ? 1 : 0.8))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background {
+                            if selection == channel {
+                                Capsule().fill(.white.opacity(0.20))
+                                    .padding(3)
+                                    .matchedGeometryEffect(id: "channel-selection", in: highlight)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("douyin.channel.\(channel == .follow ? "follow" : channel == .recommend ? "recommend" : "live")")
+                .accessibilityValue(channel == .recommend && refreshing ? "正在刷新" : selection == channel ? "已选择" : "")
+                .accessibilityAddTraits(selection == channel ? .isSelected : [])
+                .accessibilityHint(selection == .recommend && channel == .recommend ? "再次点击刷新推荐" : "切换频道")
+            }
+        }
+        .padding(.horizontal, 2)
+        .glassEffect(.regular, in: .capsule)
+        .environment(\.colorScheme, .dark)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("频道")
+    }
+}
+
+private struct DYTopProfileButton: View {
+    let avatar: URL?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            CachedAsyncImage(url: avatar) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Image(systemName: "person.fill")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 28, height: 28)
+            .clipShape(Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: .circle)
+            .environment(\.colorScheme, .dark)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("我的")
+        .accessibilityIdentifier("douyin.mine.top")
+    }
+}
+
 enum DYTab: CaseIterable { case follow, recommend, live
     var symbol: String {
         switch self {
@@ -3186,6 +3196,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
     @State var noticeUnread = 0
     @State private var wideToken = UUID()
     @State private var topChrome = CGRect.zero
+    @State private var pickerBottom: CGFloat = 0
     /// Duo 横置（合屏外屏或完全展开内屏；半折不算）。
     @State private var duoLandscape = false
     private var titleCentersOnScreen: Bool { duoLandscape && !sidePanelOpen }
@@ -3763,6 +3774,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             DYRefreshProbeAnchor()
             #endif
         }
+        .environment(\.dyDanmakuPickerBottom, pickerBottom > 0 ? pickerBottom : nil)
         .overlay(alignment: .top) {
             GeometryReader { header in
                 let headerInsets = compactDuoHeader && showComments ? compactHeaderInsets : insets
@@ -3771,14 +3783,14 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                     HStack {
                         DYVideoMoreMenu(extras: AnyView(moreExtrasMenu))
                         Spacer(minLength: 0)
-                        if !innerPortrait { headerSearch }
+                        if !innerPortrait { headerUtilities }
                     }
                     if innerPortrait {
                         // Leave the system controls at the trailing edge and keep the tabs centered.
                         HStack(spacing: 8) {
-                            Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
+                            Color.clear.frame(width: 92, height: 1).accessibilityHidden(true)
                             topBar
-                            headerSearch
+                            headerUtilities
                         }
                     } else {
                         topBar.offset(x: titleCentersOnScreen ? (headerInsets.trailing - headerInsets.leading) / 2 : 0)
@@ -3844,28 +3856,19 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         .accessibilityHidden(showSearch && searchIsSplit)
     }
 
-    /// 保留原版频道切换；两侧操作及安全区由系统导航栏管理。
     private var topBar: some View {
-        HStack(spacing: 14) {
-            ForEach(DYClassicChannelDrag.order, id: \.self) { channel in
-                Button { tapChannel(channel) } label: {
-                    VStack(spacing: 3) {
-                        Text(channel.title).font(.headline.weight(tab == channel ? .bold : .medium))
-                            .foregroundStyle(.white.opacity(tab == channel ? 1 : 0.62))
-                        Capsule().fill(.white).frame(width: 16, height: 3)
-                            .opacity(tab == channel ? 1 : 0)
-                    }
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                    .accessibilityIdentifier("douyin.channel.\(channel == .follow ? "follow" : channel == .recommend ? "recommend" : "live")")
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(channel == .recommend && refreshing ? "正在刷新" : tab == channel ? "已选择" : "")
-                .accessibilityHint(channel == .recommend && tab == .recommend ? "再次点击刷新推荐" : "切换频道")
-            }
+        DYChannelPicker(selection: tab, channels: DYClassicChannelDrag.order, refreshing: refreshing,
+                        foreground: .white, onSelect: tapChannel)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { pickerBottom = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("douduo.feed")) } action: { topChrome = $0 }
+            .themeShadow(.mediaLabel)
+    }
+
+    private var headerUtilities: some View {
+        HStack(spacing: 4) {
+            headerSearch
+            DYTopProfileButton(avatar: nil) { showMine = true }
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("douduo.feed")) } action: { topChrome = $0 }
-        .themeShadow(.mediaLabel)
     }
 
     @ViewBuilder
@@ -4345,7 +4348,6 @@ struct DYUpstreamVideoPage: View {
             }
             .padding(.vertical, 8)
             .frame(width: railWidth)
-            .ddMediaGlassCapsule()
             .frame(width: actionColumnWidth)
             moreMenu(fg)
         }
@@ -4359,10 +4361,10 @@ struct DYUpstreamVideoPage: View {
                     if id == "douyin.fit" {
                         DYFitCornerGlyph(inward: !autoFit)
                             .stroke(tint, style: StrokeStyle(lineWidth: theme.media.actionGlyphStroke, lineCap: .round, lineJoin: .round))
-                            .frame(width: theme.media.actionGlyphSize, height: theme.media.actionGlyphSize)
+                            .frame(width: 24, height: 24)
                     } else {
                         Image(systemName: icon)
-                            .font(.system(size: theme.media.actionGlyphSize, weight: .regular, design: .rounded))
+                            .font(.system(size: 24, weight: .semibold, design: .rounded))
                             .foregroundStyle(tint)
                     }
                 }
@@ -4454,7 +4456,12 @@ struct DYUpstreamVideoPage: View {
                 .foregroundStyle(fg)
                 .frame(width: 50, height: 50)
                 .contentShape(Circle())
-                .ddMediaGlassCircle()
+                .background {
+                    Circle().fill(.clear)
+                        .frame(width: 34, height: 34)
+                        .glassEffect(.clear, in: .circle)
+                        .allowsHitTesting(false)
+                }
                 .frame(width: 54)
         }
         .menuStyle(.button)
@@ -4664,7 +4671,7 @@ struct DYClassicVideoPage: View {
         }
         .overlay(alignment: .trailing) {
             if !cleanScreen && !inlineCommentVisible && !inlineNavigation && (!systemBars || verticalBarEdge == nil) {
-                let rail = actionCapsule(fg)
+                let rail = compactActions(fg)
                     .modifier(DYRailReservedNudge())
                     .padding(.trailing, actionRailTrailingPadding)
                 if lowersActionRail {
@@ -4802,12 +4809,11 @@ struct DYClassicVideoPage: View {
         } catch { onToast?("关注失败：" + error.localizedDescription) }
     }
 
-    private func actionCapsule(_ foreground: Color) -> some View {
+    private func compactActions(_ foreground: Color) -> some View {
         actions(foreground)
             .frame(width: railWidth)
             .padding(.vertical, 7)
-            .glassEffect(.regular, in: .capsule)
-            .environment(\.colorScheme, .dark)
+            .themeShadow(.mediaLabel)
             .modifier(DYHoldBoostArea(control: item.images.isEmpty ? boost : nil))
     }
 
@@ -4864,7 +4870,7 @@ struct DYClassicVideoPage: View {
             VStack(spacing: 2) {
                 Image(systemName: icon)
                     .resizable().scaledToFit()
-                    .frame(width: 27, height: 27)
+                    .frame(width: 24, height: 24)
                     .foregroundStyle(tint)
                     .frame(height: 30)
                 if !text.isEmpty {

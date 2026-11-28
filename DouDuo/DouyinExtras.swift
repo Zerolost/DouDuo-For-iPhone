@@ -902,10 +902,10 @@ enum DYDanmakuPolicy {
     struct Region { let top: CGFloat; let bottom: CGFloat; let lanes: Int }
     struct Placed { let d: DYDanmaku; let lane: Int; let width: CGFloat; let dur: Double; let start: Double }
 
-    static func region(height: CGFloat, topInset: CGFloat, density: Density) -> Region {
+    static func region(height: CGFloat, topInset: CGFloat, density: Density, pickerClearance: CGFloat = 0) -> Region {
         guard height.isFinite, height >= 0, topInset.isFinite else { return Region(top: 0, bottom: 0, lanes: 0) }
         let bottom = height / 3
-        let top = max(0, topInset) + 64
+        let top: CGFloat = max(max(0, topInset) + 64, pickerClearance.isFinite ? pickerClearance : 0)
         let available = max(0, ((bottom - top) / laneHeight).rounded(.down))
         return Region(top: top, bottom: bottom, lanes: Int(min(CGFloat(density.maxLanes), available)))
     }
@@ -1023,7 +1023,12 @@ struct DYDanmakuClock {
 /// 轨道按「前一条尾巴已经完全进屏 + 间距」分配，整条视频一次排好（布局只在弹幕列表 / 屏幕宽变化时重算）；
 /// 某个时刻所有轨道都满就丢掉这一条（抖音也是这样）。
 /// 位置用 TimelineView(.animation) 逐帧算（跟屏幕刷新率走，ProMotion 上 120Hz），不靠 SwiftUI 补间动画。
+extension EnvironmentValues {
+    @Entry var dyDanmakuPickerBottom: CGFloat? = nil
+}
+
 struct DYDanmakuLayer: View {
+    @Environment(\.dyDanmakuPickerBottom) private var pickerBottom: CGFloat?
     let items: [DYDanmaku]
     let clock: DYDanmakuClock
     let topInset: CGFloat
@@ -1042,7 +1047,9 @@ struct DYDanmakuLayer: View {
     var body: some View {
         GeometryReader { g in
             let density = DYDanmakuPolicy.Density(rawValue: densityRaw) ?? .standard
-            let region = DYDanmakuPolicy.region(height: g.size.height, topInset: topInset, density: density)
+            let pickerClearance: CGFloat = pickerBottom.map { $0 - g.frame(in: .global).minY + 8 } ?? 0
+            let region: DYDanmakuPolicy.Region = DYDanmakuPolicy.region(
+                height: g.size.height, topInset: topInset, density: density, pickerClearance: pickerClearance)
             // 字号变大后轨道变高：按新行高重算这块区域能放几条轨道
             let lanes = min(density.maxLanes, Int(max(0, (region.bottom - region.top) / DYDanmakuStyle.laneHeight)))
             DYDanmakuLiveSurface(items: renderItems, clock: clock, regionTop: region.top,

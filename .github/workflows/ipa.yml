@@ -1,0 +1,59 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches:
+      - main
+      - feature/playback-ui
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-ipa-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Fetch VLCKit binary
+        run: ./scripts/fetch-vlckit.sh
+
+      - name: Build device archive
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project DouDuo.xcodeproj \
+            -scheme DouDuo \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/DouDuo.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=''
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          python3 scripts/package_unsigned.py \
+            "$RUNNER_TEMP/DouDuo.xcarchive/Products/Applications/DouDuo.app" \
+            "$RUNNER_TEMP/unsigned-ipa"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: DouDuo-unsigned-ipa-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/unsigned-ipa/*.ipa
+            ${{ runner.temp }}/unsigned-ipa/*.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14

@@ -2814,6 +2814,10 @@ enum DDAppVersion {
 }
 
 private struct DYChannelPicker: View {
+    private let channelSlotWidth: CGFloat = 52
+    private let channelSlotHeight: CGFloat = 48
+    private let pickerSpacing: CGFloat = 6
+
     let selection: DYTab
     var channels: [DYTab] = DYTab.allCases
     let refreshing: Bool
@@ -2822,6 +2826,7 @@ private struct DYChannelPicker: View {
     var onMessages: (() -> Void)? = nil
     let onSelect: (DYTab) -> Void
     @Namespace private var highlight: Namespace.ID
+    @State private var visualSelection: DYTab?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
 
     private func channelName(_ channel: DYTab) -> String {
@@ -2834,20 +2839,23 @@ private struct DYChannelPicker: View {
 
     private func channelButton(_ channel: DYTab) -> some View {
         let selected = selection == channel
+        let visualSelected = (visualSelection ?? selection) == channel
         let value = channel == .recommend && refreshing ? "正在刷新" : selected ? "已选择" : ""
         let hint = selected && channel == .recommend ? "再次点击刷新推荐" : "切换频道"
         return Button { onSelect(channel) } label: {
             Text(channel.title)
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .foregroundStyle(foreground.opacity(selected ? 1 : 0.8))
+                .font(.subheadline.weight(visualSelected ? .semibold : .medium))
+                .foregroundStyle(foreground.opacity(visualSelected ? 1 : 0.8))
                 .lineLimit(1)
                 .fixedSize()
-                .frame(minWidth: 52, maxWidth: 60, minHeight: 48, maxHeight: 48)
+                // 固定槽位，避免消息入口和字体粗细变化重新分配频道位置。
+                .frame(width: channelSlotWidth, height: channelSlotHeight)
                 .background {
-                    if selected {
+                    if visualSelected {
                         Capsule().fill(.white.opacity(0.20))
                             .padding(3)
-                            .matchedGeometryEffect(id: "channel-selection", in: highlight)
+                            .matchedGeometryEffect(id: "channel-selection", in: highlight,
+                                                   properties: .frame, anchor: .center)
                     }
                 }
                 .contentShape(.rect)
@@ -2860,7 +2868,7 @@ private struct DYChannelPicker: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: pickerSpacing) {
             ForEach(channels, id: \.self) { channel in
                 channelButton(channel)
             }
@@ -2886,6 +2894,7 @@ private struct DYChannelPicker: View {
                                 .offset(x: -1, y: 2)
                         }
                     }
+                    .frame(width: 48, height: 48)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("信息")
@@ -2898,7 +2907,15 @@ private struct DYChannelPicker: View {
         .layoutPriority(1)
         .glassEffect(.regular, in: .capsule)
         .environment(\.colorScheme, .dark)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection)
+        // 只给视觉选择状态绑定动画；消息未读数、刷新状态等变化不被误动画。
+        .onAppear { visualSelection = selection }
+        .onChange(of: selection) { _, next in
+            var transaction = Transaction()
+            transaction.animation = reduceMotion ? nil : .snappy(duration: 0.24)
+            // 经典频道页收尾会关闭外层动画，选择胶囊仍需在 picker 内连续滑动。
+            transaction.disablesAnimations = false
+            withTransaction(transaction) { visualSelection = next }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("频道")
     }
@@ -5094,8 +5111,13 @@ struct DYCommentPanel: View {
     /// 滚回去之前别让可见性回调把「最上面那条」改成第一条
     @State private var restoringScroll = false
     @FocusState private var inputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 点评论 / 名字回复时自动弹出键盘
     private let replyAutoKeyboard = true
+
+    private var composerAnimation: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.02)
+    }
 
     init(bridge: DouyinBridge, aweme: DYAweme, onClose: (() -> Void)?, focus: DYCommentFocus? = nil,
          fillsPane: Bool = false, trailingInset: CGFloat = 0, horizontalStatus: Bool = false) {
@@ -5216,6 +5238,10 @@ struct DYCommentPanel: View {
             if usesClassicComments { classicBody } else { upstreamBody }
         }
         .accessibilityValue(usesClassicComments ? "经典评论" : "上游评论")
+        // The focused composer gets first refusal for a downward drag. The
+        // closure only changes focus, so reply target, draft and media stay intact.
+        .environment(\.dyCommentInputFocused, inputFocused)
+        .environment(\.dyDismissCommentInput, { inputFocused = false })
         .dyReloginSheet(isPresented: $showRelogin, bridge: bridge) { ok in
             sendErr = ok ? "已核验账号资料；评论权限未确认，草稿已保留，请勿连续重发" : "未完成账号核验；原登录和草稿未自动清理"
         }
@@ -5405,6 +5431,8 @@ struct DYCommentPanel: View {
                 inputBar
             }
             .fixedSize(horizontal: false, vertical: true)
+            .animation(composerAnimation, value: inputFocused)
+            .animation(composerAnimation, value: replyTo?.id)
             .background(fillsPane ? Color.ddBackground : .clear)
         }
     }
@@ -5469,7 +5497,10 @@ struct DYCommentPanel: View {
 
     private var inputBar: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if showAt { atPanel }
+            if showAt {
+                atPanel
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let r = replyTo {
                 HStack {
                     Text("回复 @\(r.name)").font(.caption).foregroundStyle(.themeTextSecondary).lineLimit(1)
@@ -5549,7 +5580,7 @@ struct DYCommentPanel: View {
                     .frame(minHeight: usesClassicComments ? 44 : nil)
                     .background {
                         if #available(iOS 26.0, *) {
-                            Capsule().fill(.clear).glassEffect(.regular, in: .capsule)
+                            Capsule().fill(.clear).glassEffect(.regular.interactive(), in: .capsule)
                         } else {
                             Capsule().fill(.regularMaterial)
                         }
@@ -5602,6 +5633,12 @@ struct DYCommentPanel: View {
         }
         .padding(.horizontal, 12).padding(.top, usesClassicComments ? 6 : 8)
         .padding(.bottom, usesClassicComments ? max(18, bottomSafeArea + 4) : 8)
+        .modifier(DYCommentInputDismissGesture())
+        .animation(composerAnimation, value: inputFocused)
+        .animation(composerAnimation, value: replyTo?.id)
+        .animation(composerAnimation, value: showAt)
+        .animation(composerAnimation, value: showEmoji)
+        .animation(composerAnimation, value: imageDraft != nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.comments.composer")
         .task { await DYEmojiStore.shared.load(bridge: bridge) }

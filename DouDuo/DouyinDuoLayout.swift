@@ -399,12 +399,20 @@ struct DYSheetDragActions {
 
 extension EnvironmentValues {
     @Entry var dySheetDrag: DYSheetDragActions? = nil
+    /// The comment composer owns the first downward dismissal while focused.
+    /// This keeps a reply swipe from closing the parent comment sheet.
+    @Entry var dyCommentInputFocused = false
+    @Entry var dyDismissCommentInput: (() -> Void)? = nil
 }
 
 /// Shared dismissal arbitration. A vertical scroll that began below the top
 /// never becomes a dismissal; a horizontal gesture can close from any row.
+/// While the comment composer is focused, a downward pull is handed to the
+/// composer first so the keyboard can collapse without dismissing the panel.
 struct DYPanelDismissGesture: ViewModifier {
     @Environment(\.dySheetDrag) private var sheetDrag
+    @Environment(\.dyCommentInputFocused) private var commentInputFocused
+    @Environment(\.dyDismissCommentInput) private var dismissCommentInput
     var isAtTop = true
     var allowsSwipeRight = false
     var onClose: (() -> Void)?
@@ -419,7 +427,9 @@ struct DYPanelDismissGesture: ViewModifier {
                     startedAtTop = isAtTop
                     direction = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
                 }
-                if direction == .vertical, startedAtTop,
+                // Do not move the sheet under the keyboard. The focused
+                // composer will dismiss itself when the drag ends.
+                if direction == .vertical, startedAtTop, !commentInputFocused,
                    value.translation.height > abs(value.translation.width) {
                     sheetDrag?.update(value.translation.height)
                 }
@@ -430,11 +440,69 @@ struct DYPanelDismissGesture: ViewModifier {
                 let dx = value.translation.width, dy = value.translation.height
                 let right = allowsSwipeRight && direction == .horizontal && dx > abs(dy) * 1.2 &&
                     (dx > 70 || (dx > 25 && value.predictedEndTranslation.width > 160))
-                let down = direction == .vertical && startedAtTop && dy > abs(dx) * 1.2 &&
+                let down = direction == .vertical && (startedAtTop || commentInputFocused) &&
+                    dy > abs(dx) * 1.2 &&
                     (dy > 70 || (dy > 20 && value.predictedEndTranslation.height > 150))
-                if right || down { onClose() }
-                else { sheetDrag?.finish(false) }
+                if right {
+                    onClose()
+                } else if down, commentInputFocused {
+                    // Preserve the reply target and draft. Only focus changes.
+                    dismissCommentInput?()
+                    sheetDrag?.finish(false)
+                } else if down {
+                    onClose()
+                } else {
+                    sheetDrag?.finish(false)
+                }
             }, including: onClose == nil ? .none : .all)
+    }
+}
+
+/// A focused comment field gets the first downward drag. The gesture is
+/// simultaneous and axis locked so the parent comments ScrollView keeps its
+/// normal scrolling and text selection behavior.
+struct DYCommentInputDismissGesture: ViewModifier {
+    @Environment(\.dyCommentInputFocused) private var inputFocused
+    @Environment(\.dyDismissCommentInput) private var dismissInput
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var axis: Axis?
+    @State private var dragOffset: CGFloat = 0
+
+    private var settleAnimation: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.22)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: dragOffset)
+            .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: .local)
+                .onChanged { value in
+                    guard inputFocused else { return }
+                    if axis == nil {
+                        axis = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
+                    }
+                    guard axis == .vertical,
+                          value.translation.height > abs(value.translation.width) * 1.15 else { return }
+                    dragOffset = min(56, max(0, value.translation.height * 0.72))
+                }
+                .onEnded { value in
+                    defer { axis = nil }
+                    guard inputFocused, axis == .vertical else {
+                        withAnimation(settleAnimation) { dragOffset = 0 }
+                        return
+                    }
+                    let dy = value.translation.height
+                    let downward = dy > abs(value.translation.width) * 1.15
+                    let dismiss = downward &&
+                        (dy > 44 || value.predictedEndTranslation.height > 100)
+                    if dismiss {
+                        dismissInput?()
+                    }
+                    withAnimation(settleAnimation) { dragOffset = 0 }
+                }, including: .subviews)
+            .onChange(of: inputFocused) { _, focused in
+                if !focused { withAnimation(settleAnimation) { dragOffset = 0 } }
+            }
     }
 }
 

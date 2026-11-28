@@ -669,6 +669,24 @@ struct DYMessagesScreen: View {
     @State private var recent: [DYNotice] = []
     @State private var loading = false
     @State private var error: String?
+    /// Embedded notice pages keep their filter in the parent so the shared
+    /// navigation toolbar stays in sync while the child list remains mounted.
+    @State private var selectedNoticeGroups: [DYMsgRoute: DYNoticeGroup] = [:]
+
+    private static let messageToolbarInset: CGFloat = 56
+    private static let messageToolbarContentClearance: CGFloat = 48
+    private var messageRouteAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.26)
+    }
+    private var activeNoticeGroup: DYNoticeGroup {
+        guard let route = navigation.category else { return .all }
+        return selectedNoticeGroups[route] ?? route.filters.first ?? .all
+    }
+    private var messageToolbarID: String {
+        if let chatID = navigation.chatID { return "chat:\(chatID)" }
+        if let route = navigation.category { return "category:\(route):\(activeNoticeGroup.rawValue)" }
+        return "root"
+    }
 
     var body: some View {
         let _ = DYMessageOpenProbe.built()
@@ -718,6 +736,12 @@ struct DYMessagesScreen: View {
                     .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
                     .scrollEdgeEffectHidden(true, for: .all)
                     .toolbar {
+                        ToolbarItem(placement: .principal) {
+                            messageToolbarContent
+                                .id(messageToolbarID)
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                .animation(messageRouteAnimation, value: messageToolbarID)
+                        }
                         // iOS 27.1+ 简洁/极简：返回 / 分类 / 更多 / 我的 全在自绘右侧栏（messageRail），样式和位置跟视频页右侧栏一致。
                         // 经典模式：系统竖栏本身有 我的/消息/首页 Tab，再画一根栏会叠在同一列 →
                         // 返回、分类、更多改成系统竖栏里的项，由系统跟 Tab 一起排（同视频页经典模式），「我的」用系统 Tab 那个。
@@ -790,7 +814,7 @@ struct DYMessagesScreen: View {
         .task(id: navigation.chatID) {
             guard let id = navigation.chatID else { return }
             while !Task.isCancelled, navigation.chatID == id {
-                if let web = chatModel.web, let snapshot = await DYChatWebBridge.snapshot(web, headerInset: messageTopInset + 72),
+                if let web = chatModel.web, let snapshot = await DYChatWebBridge.snapshot(web, headerInset: messageTopInset + Self.messageToolbarInset),
                    !Task.isCancelled, snapshot.id == id, navigation.chatID == id {
                     composer.setAccountScope(cache.accountScope)
                     await composer.refresh(web: web, id: id)
@@ -940,6 +964,56 @@ struct DYMessagesScreen: View {
             DYChatMedia.silence(chatModel.web, reason: "messages-close")
             DYMessageCache.shared.retainChat()
         }
+    }
+
+    @ViewBuilder
+    private var messageToolbarContent: some View {
+        if navigation.isChat, let row = selectedChat {
+            DYChatHeader(row: row,
+                         maximumWidth: max(160, min(320, messageSize.width > 0 ? messageSize.width - 120 : 240)),
+                         onProfile: row.kind == 1 && !(row.sec ?? "").isEmpty
+                            ? { chatAuthor = .init(name: row.name, avatar: row.avatar, secUid: row.sec) }
+                            : nil)
+        } else if let route = navigation.category {
+            if route.filters.count > 1 {
+                Menu {
+                    ForEach(route.filters) { group in
+                        Button {
+                            selectedNoticeGroups[route] = group
+                        } label: {
+                            if group == activeNoticeGroup {
+                                Label(route.filterTitle(group), systemImage: "checkmark")
+                            } else {
+                                Text(route.filterTitle(group))
+                            }
+                        }
+                        .accessibilityIdentifier("douyin.notice.filter.\(group.rawValue)")
+                    }
+                } label: {
+                    messageToolbarTitle(route.filterTitle(activeNoticeGroup), showsChevron: true)
+                }
+                .accessibilityIdentifier("douyin.notice.filter")
+            } else {
+                messageToolbarTitle(route.title, showsChevron: false)
+            }
+        } else {
+            Text("消息")
+                .font(.headline.weight(.semibold))
+                .accessibilityIdentifier("douyin.messages.list.title")
+        }
+    }
+
+    private func messageToolbarTitle(_ title: String, showsChevron: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(title).font(.headline.weight(.semibold)).lineLimit(1)
+            if showsChevron {
+                Image(systemName: "chevron.down").font(.caption.weight(.bold))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .contentShape(.capsule)
+        .accessibilityElement(children: .combine)
     }
 
     /// Both panes keep their identity while resizing. Explicit widths make the
@@ -1552,7 +1626,7 @@ struct DYMessagesScreen: View {
             let t1 = Date()
             composer.setAccountScope(cache.accountScope)
             await composer.refresh(web: web, id: row.id)
-            _ = await DYChatWebBridge.snapshot(web, headerInset: messageTopInset + 72)
+            _ = await DYChatWebBridge.snapshot(web, headerInset: messageTopInset + Self.messageToolbarInset)
             let settled = await DYChatOpener.settle(web)
             guard navigation.chatID == row.id else { return }
             chatDOMReady = true
@@ -1693,7 +1767,10 @@ struct DYMessagesScreen: View {
                         } else {
                             DYNoticeListScreen(bridge: bridge, route: route, onWeb: onWeb,
                                 onViewedGroup: { group in viewedGroups[route, default: []].insert(group) },
-                                isActive: active, embedded: true, topInset: messageTopInset)
+                                isActive: active, embedded: true, topInset: messageTopInset,
+                                selectedGroup: Binding(
+                                    get: { selectedNoticeGroups[route] ?? route.filters.first ?? .all },
+                                    set: { selectedNoticeGroups[route] = $0 }))
                         }
                     }
                     .offset(x: !sidebarVisible && !reduceMotion && navigation.isChat && navigation.category == route
@@ -1764,10 +1841,6 @@ struct DYMessagesScreen: View {
             if navigation.isChat, let row = selectedChat {
                 let author: DYAweme.Author? = row.kind == 1 && !(row.sec ?? "").isEmpty
                     ? .init(name: row.name, avatar: row.avatar, secUid: row.sec) : nil
-                DYChatHeader(row: row, maximumWidth: max(160, messageSize.width - (sidebarVisible ? sidebarWidth : 0) - 24),
-                    onProfile: author.map { target in { chatAuthor = target } })
-                .padding(12)
-                .padding(.top, messageTopInset)
             }
         }
         .overlay(alignment: .bottom) {
@@ -2196,6 +2269,7 @@ struct DYNoticeListScreen: View {
     let onViewedGroup: (Int) -> Void
     let isActive: Bool
     let embedded: Bool
+    var selectedGroup: Binding<DYNoticeGroup>? = nil
     /// 嵌在信息页右侧时外层整页忽略了顶部安全区：标题行要让开状态栏，否则「全部互动」下拉落在系统导航栏底下，点不到
     /// 。跟左侧「消息」标题同一个值，两边顶部对齐。
     var topInset: CGFloat = 0
@@ -2234,15 +2308,17 @@ struct DYNoticeListScreen: View {
     @State private var replyKeyboardInset: CGFloat = 0
 
     init(bridge: DouyinBridge, route: DYMsgRoute, onWeb: @escaping (URL) -> Void, onViewedGroup: @escaping (Int) -> Void,
-         isActive: Bool = true, embedded: Bool = false, topInset: CGFloat = 0) {
+         isActive: Bool = true, embedded: Bool = false, topInset: CGFloat = 0,
+         selectedGroup: Binding<DYNoticeGroup>? = nil) {
         self.topInset = topInset
+        self.selectedGroup = selectedGroup
         self.bridge = bridge
         self.route = route
         self.onWeb = onWeb
         self.onViewedGroup = onViewedGroup
         self.isActive = isActive
         self.embedded = embedded
-        let group = route.filters.first ?? .all
+        let group = selectedGroup?.wrappedValue ?? route.filters.first ?? .all
         _group = State(initialValue: group)
         let cached = DYMessageCache.shared.page(group.requestGroup)
         _items = State(initialValue: cached?.items ?? [])
@@ -2278,6 +2354,13 @@ struct DYNoticeListScreen: View {
         .onChange(of: isActive) { _, active in
             activationGeneration += 1
             if !active { replyFocused = false }
+        }
+        .onChange(of: group) { _, next in
+            if selectedGroup?.wrappedValue != next { selectedGroup?.wrappedValue = next }
+        }
+        .onChange(of: selectedGroup?.wrappedValue) { _, next in
+            guard let next, next != group else { return }
+            group = next
         }
         .sheet(item: $author) { a in
             NavigationStack {
